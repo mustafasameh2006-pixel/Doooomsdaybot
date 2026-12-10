@@ -1,40 +1,37 @@
-
 name: check
-
 on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
-
 permissions:
   contents: write
-
+concurrency:
+  group: vox-movie-check
+  cancel-in-progress: false
 jobs:
   run:
     runs-on: ubuntu-latest
-
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
-
+        with:
+          fetch-depth: 0
       - name: Install dependencies
         run: pip install requests beautifulsoup4
-
       - name: Check VOX movies and send Telegram notifications
         run: python check.py
         env:
           TOKEN: ${{ secrets.TOKEN }}
           CHAT_ID: ${{ secrets.CHAT_ID }}
-
       - name: Save seen movies
         run: |
           git config user.name "bot"
           git config user.email "bot@users.noreply.github.com"
-
           if [ ! -f seen.json ]; then
             echo '{}' > seen.json
           fi
-
           git add seen.json
           git commit -m "Update seen movies" || true
+
+          git pull --rebase origin main
           git push
