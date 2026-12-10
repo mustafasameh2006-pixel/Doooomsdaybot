@@ -25,19 +25,23 @@ retry = Retry(
 
 session.mount("https://", HTTPAdapter(max_retries=retry))
 
-# Fetch movies from VOX
+# Fetch movies
 try:
     response = session.get(
         URL,
         timeout=(10, 60),
         headers={"User-Agent": "Mozilla/5.0"}
     )
+
     response.raise_for_status()
     html = response.text
 
+    print("VOX status:", response.status_code)
+    print("Page title:", BeautifulSoup(html, "html.parser").title)
+
 except requests.exceptions.RequestException as e:
     print("VOX website unavailable:", e)
-    sys.exit(0)
+    sys.exit(1)
 
 soup = BeautifulSoup(html, "html.parser")
 
@@ -46,12 +50,16 @@ SKIP = ("/movies/whatson", "/movies/comingsoon")
 movies = {}
 
 for a in soup.select('a[href*="/movies/"]'):
-    href = a["href"].split("#")[0]
+    href = a.get("href", "").split("#")[0]
+
+    if not href:
+        continue
 
     if href.rstrip("/").endswith(SKIP) or href.rstrip("/").endswith("/movies"):
         continue
 
     link = urljoin(BASE, href)
+
     h = a.find_previous(["h2", "h3"])
 
     name = a.get("title") or (
@@ -61,9 +69,14 @@ for a in soup.select('a[href*="/movies/"]'):
     if name and link not in movies:
         movies[link] = name
 
-print("لقيت", len(movies), "فيلم")
+print("VOX movies found:", len(movies))
 
-# Previously sent movies
+# Stop if no movies were detected
+if not movies:
+    print("ERROR: No movies found. Check VOX HTML structure.")
+    sys.exit(1)
+
+# Load previously sent movies
 if os.path.exists(FILE):
     with open(FILE, encoding="utf-8") as f:
         seen = json.load(f)
@@ -72,7 +85,11 @@ else:
 
 new = {k: v for k, v in movies.items() if k not in seen}
 
+print("New movies:", len(new))
+
 # Send Telegram notifications
+sent_count = 0
+
 for link, name in new.items():
     try:
         r = requests.post(
@@ -84,17 +101,22 @@ for link, name in new.items():
             timeout=(10, 30)
         )
 
-        if r.ok:
+        r.raise_for_status()
+        result = r.json()
+
+        if result.get("ok"):
             seen[link] = name
-            print("تم إرسال:", name)
+            sent_count += 1
+            print("Sent:", name)
         else:
-            print("فشل الإرسال:", r.text, file=sys.stderr)
+            print("Telegram failed:", result)
 
     except requests.exceptions.RequestException as e:
         print("Telegram error:", e, file=sys.stderr)
 
-# Save sent movies
+# Save successfully sent movies
 with open(FILE, "w", encoding="utf-8") as f:
     json.dump(seen, f, ensure_ascii=False, indent=2)
 
-print("جديد:", len(new))
+print("Successfully sent:", sent_count)
+print("Total saved movies:", len(seen))
